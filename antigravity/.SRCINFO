@@ -1,6 +1,6 @@
 pkgbase = antigravity
 	pkgdesc = Google Antigravity 2.0 — plataforma agéntica de desarrollo (Hub)
-	pkgver = 2.33.0
+	pkgver = 2.36.0
 	pkgrel = 1
 	url = https://antigravity.google
 	arch = x86_64
@@ -24,9 +24,9 @@ pkgbase = antigravity
 	depends = mesa
 	depends = hicolor-icon-theme
 	options = !strip
-	source = antigravity-2.33.0.tar.gz::https://storage.googleapis.com/antigravity-public/antigravity-hub/2.33.0-4731201358004224/linux-x64/Antigravity.tar.gz
+	source = antigravity-2.36.0.tar.gz::https://storage.googleapis.com/antigravity-public/antigravity-hub/2.36.0-5596661662220288/linux-x64/Antigravity.tar.gz
 	source = antigravity.desktop
-	sha256sums = a73387b229c6b1f5288860731133c5b26e153340eaed96d865032cd8a8535050
+	sha256sums = 6fe418f08e760c0b7f2975df9daef6eb6cbc47c65161251349e0ce255c608fb6
 	sha256sums = 70447c4b0ae114ac6bc2302d8669022437a6e77e8f25ea96be0ca01e573689c1
 
 pkgname = antigravity
