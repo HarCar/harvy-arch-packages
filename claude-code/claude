@@ -1,0 +1,3 @@
+#!/usr/bin/bash
+export DISABLE_UPDATES=1
+exec /usr/lib/claude-code/claude "$@"

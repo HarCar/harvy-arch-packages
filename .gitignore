@@ -5,3 +5,4 @@
 *.tar.gz
 src/
 pkg/
+/claude-code/claude-code-*-linux-x64.bin

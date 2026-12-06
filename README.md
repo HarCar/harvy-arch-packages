@@ -3,6 +3,7 @@
 Personal Arch Linux `PKGBUILD` recipes for `x86_64`:
 
 - `antigravity`
+- `claude-code`
 - `google-chrome`
 - `visual-studio-code-bin`
 
@@ -49,3 +50,24 @@ El repositorio incluye un script para automatizar todo el proceso de verificaci�
    ```bash
    ./update-packages.sh --dry-run
    ```
+
+### Claude Code
+
+La receta empaqueta el binario oficial de Anthropic para `x86_64`. El
+actualizador sigue el canal estable y valida la firma GPG del manifiesto de
+Anthropic antes de fijar el SHA-256 que comprueba `makepkg`. Para cambiar de
+versión, usa el actualizador para conservar esa verificación. El lanzador de
+`claude` desactiva las actualizaciones internas para que pacman gestione la
+versión instalada.
+
+El actualizador también comprueba si la versión de la receta aparece en la
+base publicada de `[harvy]`. Si falta, ofrece publicarla aunque coincida
+con la versión estable.
+
+```bash
+./update-packages.sh --check claude-code
+./update-packages.sh claude-code
+```
+
+Una vez publicado en el repositorio `[harvy]`, instala el paquete con
+`sudo pacman -Syu harvy/claude-code`.

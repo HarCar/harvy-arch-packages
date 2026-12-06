@@ -1,0 +1,26 @@
+pkgname=claude-code
+pkgver=2.1.332
+pkgrel=1
+pkgdesc="Anthropic's Claude Code command-line coding assistant"
+arch=('x86_64')
+url="https://code.claude.com/"
+license=('custom:Anthropic')
+depends=('bash' 'glibc')
+optdepends=('git: support for Git workflows'
+            'bubblewrap: sandbox for shell commands on Linux'
+            'socat: network relay for the Linux sandbox')
+options=('!strip' '!debug')
+_binary="${pkgname}-${pkgver}-linux-x64.bin"
+source=("claude" "LICENSE.md")
+source_x86_64=("${_binary}::https://downloads.claude.ai/claude-code-releases/${pkgver}/linux-x64/claude")
+noextract=("${_binary}")
+sha256sums=('8d2d0904860a08a575330a46feebce4094feccd2491bdb225cbcbc8d31c34033'
+            '728158fd1037143fad6907e8fa34804177e598b7326519503fe83cafdef849e6')
+# SHA-256 extraído del manifiesto de lanzamiento firmado por Anthropic.
+sha256sums_x86_64=('a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026')
+
+package() {
+    install -Dm755 "$srcdir/${_binary}" "$pkgdir/usr/lib/claude-code/claude"
+    install -Dm755 "$srcdir/claude" "$pkgdir/usr/bin/claude"
+    install -Dm644 "$srcdir/LICENSE.md" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.md"
+}

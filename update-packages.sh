@@ -11,6 +11,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACMAN_REPO_DIR="${PACMAN_REPO_DIR:-$(cd "$SCRIPT_DIR/../harvy-pacman-repo" 2>/dev/null && pwd || true)}"
 GH_REPO="${GH_REPO:-HarCar/harvy-pacman-repo}"
 GPG_KEY="${GPG_KEY:-86FCFF26FD3A55690A5DB1DE617FF4F6B559D151}"
+CLAUDE_RELEASES="https://downloads.claude.ai/claude-code-releases"
+CLAUDE_SIGNING_KEY="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
 
 # Colores para salida de consola
 RED='\033[0;31m'
@@ -26,7 +28,7 @@ log_warn() { echo -e "${YELLOW}${BOLD}==> ADVERTENCIA:${NC} ${YELLOW}$*${NC}"; }
 log_error() { echo -e "${RED}${BOLD}==> ERROR:${NC} ${RED}$*${NC}" >&2; }
 
 # Validar dependencias requeridas
-for cmd in makepkg updpkgsums gpg gh curl jq gzip; do
+for cmd in makepkg updpkgsums gpg gh curl jq gzip vercmp bsdtar; do
     if ! command -v "$cmd" &>/dev/null; then
         log_error "El comando '$cmd' es requerido pero no está instalado."
         exit 1
@@ -46,6 +48,10 @@ fi
 get_current_pkgver() {
     local pkg="$1"
     grep '^pkgver=' "$SCRIPT_DIR/$pkg/PKGBUILD" | head -n1 | cut -d'=' -f2
+}
+
+get_current_pkgrel() {
+    sed -n 's/^pkgrel=//p' "$SCRIPT_DIR/$1/PKGBUILD"
 }
 
 get_current_buildid() {
@@ -69,6 +75,38 @@ fetch_latest_vscode() {
         jq -r '.name' 2>/dev/null || true
 }
 
+fetch_stable_claude_code() {
+    curl -fsSL --connect-timeout 8 --max-time 30 "$CLAUDE_RELEASES/stable"
+}
+
+fetch_published_package_entries() {
+    curl -fsSL --connect-timeout 8 --max-time 30 \
+        "https://github.com/$GH_REPO/releases/download/current/harvy.db" |
+        bsdtar -tf -
+}
+
+fetch_claude_code_checksum() (
+    local version="$1" workdir
+    workdir="$(mktemp -d)" || exit 1
+    trap 'rm -rf -- "$workdir"' EXIT
+
+    curl -fsSL --connect-timeout 8 --max-time 30 \
+        "https://downloads.claude.ai/keys/claude-code.asc" -o "$workdir/key.asc" &&
+    curl -fsSL --connect-timeout 8 --max-time 30 \
+        "$CLAUDE_RELEASES/$version/manifest.json" -o "$workdir/manifest.json" &&
+    curl -fsSL --connect-timeout 8 --max-time 30 \
+        "$CLAUDE_RELEASES/$version/manifest.json.sig" -o "$workdir/manifest.json.sig" &&
+    gpg --no-options --batch --no-autostart --homedir "$workdir" --import "$workdir/key.asc" &&
+    gpg --no-options --batch --no-autostart --homedir "$workdir" --assert-signer "$CLAUDE_SIGNING_KEY" \
+        --verify "$workdir/manifest.json.sig" "$workdir/manifest.json" &&
+    jq -er --arg version "$version" '
+        select(.version == $version) |
+        .platforms["linux-x64"] |
+        select(.binary == "claude") |
+        .checksum | select(type == "string" and length == 64 and test("^[a-f0-9]{64}$"))
+    ' "$workdir/manifest.json"
+)
+
 # ------------------------------------------------------------------------------
 # Parámetros y banderas
 # ------------------------------------------------------------------------------
@@ -81,6 +119,7 @@ TARGET_PACKAGES=()
 MANUAL_ANTIGRAVITY=""
 MANUAL_CHROME=""
 MANUAL_VSCODE=""
+MANUAL_CLAUDE_CODE=""
 
 usage() {
     cat <<EOF
@@ -93,10 +132,11 @@ Opciones:
   --antigravity VER:ID   Especificar versión y buildid para antigravity (ej: 2.33.0:4731201358004224).
   --chrome VER           Especificar versión para google-chrome (ej: 158.0.8127.36).
   --vscode VER           Especificar versión para visual-studio-code-bin (ej: 1.147.0).
+  --claude-code VER      Publicar una versión de claude-code, incluso la de la receta.
   -h, --help             Mostrar esta ayuda.
 
 Paquetes soportados:
-  antigravity, google-chrome, visual-studio-code-bin
+  antigravity, claude-code, google-chrome, visual-studio-code-bin
 EOF
     exit 0
 }
@@ -109,8 +149,14 @@ while [[ $# -gt 0 ]]; do
         --antigravity) MANUAL_ANTIGRAVITY="$2"; shift 2 ;;
         --chrome) MANUAL_CHROME="$2"; shift 2 ;;
         --vscode) MANUAL_VSCODE="$2"; shift 2 ;;
+        --claude-code)
+            if [[ ! "${2:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                log_error "--claude-code requiere una versión con formato X.Y.Z."
+                exit 1
+            fi
+            MANUAL_CLAUDE_CODE="$2"; shift 2 ;;
         -h|--help) usage ;;
-        antigravity|google-chrome|visual-studio-code-bin)
+        antigravity|claude-code|google-chrome|visual-studio-code-bin)
             TARGET_PACKAGES+=("$1"); shift ;;
         *)
             log_error "Argumento desconocido: $1"
@@ -120,7 +166,7 @@ done
 
 # Si no se indicaron paquetes específicos, comprobar todos
 if [[ ${#TARGET_PACKAGES[@]} -eq 0 ]]; then
-    TARGET_PACKAGES=("antigravity" "google-chrome" "visual-studio-code-bin")
+    TARGET_PACKAGES=("antigravity" "claude-code" "google-chrome" "visual-studio-code-bin")
 fi
 
 # ------------------------------------------------------------------------------
@@ -134,8 +180,11 @@ declare -A CURRENT_BUILDIDS
 declare -A NEW_VERSIONS
 declare -A NEW_BUILDIDS
 PACKAGES_TO_UPDATE=()
+CLAUDE_CHECK_FAILED=false
+CLAUDE_VERSION_TO_PUBLISH=""
 
 for pkg in "${TARGET_PACKAGES[@]}"; do
+    publication_reason=""
     CURRENT_VERSIONS["$pkg"]="$(get_current_pkgver "$pkg")"
     if [[ "$pkg" == "antigravity" ]]; then
         CURRENT_BUILDIDS["$pkg"]="$(get_current_buildid "$pkg")"
@@ -155,6 +204,20 @@ for pkg in "${TARGET_PACKAGES[@]}"; do
                     log_warn "No se pudo consultar la versión remota de antigravity."
                     NEW_VERSIONS["$pkg"]="${CURRENT_VERSIONS["$pkg"]}"
                 fi
+            fi
+            ;;
+        claude-code)
+            if [[ -n "$MANUAL_CLAUDE_CODE" ]]; then
+                NEW_VERSIONS["$pkg"]="$MANUAL_CLAUDE_CODE"
+            elif ver="$(fetch_stable_claude_code)" && [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                NEW_VERSIONS["$pkg"]="${CURRENT_VERSIONS["$pkg"]}"
+                if [[ "$(vercmp "$ver" "${CURRENT_VERSIONS["$pkg"]}")" == 1 ]]; then
+                    NEW_VERSIONS["$pkg"]="$ver"
+                fi
+            else
+                log_warn "No se pudo consultar el canal estable de Claude Code."
+                CLAUDE_CHECK_FAILED=true
+                continue
             fi
             ;;
         google-chrome)
@@ -183,8 +246,36 @@ for pkg in "${TARGET_PACKAGES[@]}"; do
         has_update=true
     fi
 
-    if $has_update; then
+    if [[ "$pkg" == "claude-code" ]] && ! $has_update; then
+        if [[ -n "$MANUAL_CLAUDE_CODE" ]]; then
+            publication_reason="publicación solicitada"
+        else
+            recipe_version="${CURRENT_VERSIONS["$pkg"]}-$(get_current_pkgrel "$pkg")"
+            if ! published_entries="$(fetch_published_package_entries)"; then
+                log_warn "No se pudo comprobar si Claude Code figura en la base publicada de [harvy]."
+                CLAUDE_CHECK_FAILED=true
+                continue
+            fi
+            published_version="$(sed -nE 's@^(\./)?claude-code-([^/]+)/desc$@\2@p' <<< "$published_entries")"
+            if [[ -z "$published_version" || "$(vercmp "$published_version" "$recipe_version")" == -1 ]]; then
+                publication_reason="pendiente de publicar en [harvy]"
+            elif [[ "$published_version" != "$recipe_version" ]]; then
+                echo -e "  * ${BOLD}$pkg${NC}: $published_version (publicado en [harvy])"
+                continue
+            fi
+        fi
+    fi
+
+    if $has_update || [[ -n "$publication_reason" ]]; then
         PACKAGES_TO_UPDATE+=("$pkg")
+        if [[ "$pkg" == "claude-code" ]]; then
+            CLAUDE_VERSION_TO_PUBLISH="${NEW_VERSIONS["$pkg"]}"
+        fi
+    fi
+
+    if [[ -n "$publication_reason" ]]; then
+        echo -e "  * ${BOLD}$pkg${NC}: ${CURRENT_VERSIONS["$pkg"]} ($publication_reason)"
+    elif $has_update; then
         echo -e "  * ${BOLD}$pkg${NC}: ${RED}${CURRENT_VERSIONS["$pkg"]}${NC} -> ${GREEN}${NEW_VERSIONS["$pkg"]}${NC}"
     else
         echo -e "  * ${BOLD}$pkg${NC}: ${CURRENT_VERSIONS["$pkg"]} (al día)"
@@ -192,11 +283,22 @@ for pkg in "${TARGET_PACKAGES[@]}"; do
 done
 
 if [[ ${#PACKAGES_TO_UPDATE[@]} -eq 0 ]]; then
+    if $CLAUDE_CHECK_FAILED; then
+        exit 1
+    fi
     log_success "Todos los paquetes seleccionados ya están en su última versión."
     exit 0
 fi
 
 if $CHECK_ONLY; then
+    if $CLAUDE_CHECK_FAILED; then
+        exit 1
+    fi
+    exit 0
+fi
+
+if $DRY_RUN; then
+    log_info "Modo simulación (dry-run) finalizado sin realizar cambios."
     exit 0
 fi
 
@@ -210,9 +312,13 @@ if ! $AUTO_CONFIRM; then
     fi
 fi
 
-if $DRY_RUN; then
-    log_info "Modo simulación (dry-run) finalizado sin realizar cambios."
-    exit 0
+# Verificar el manifiesto antes de modificar recetas o comenzar a compilar.
+if [[ -n "$CLAUDE_VERSION_TO_PUBLISH" ]]; then
+    log_info "Verificando el manifiesto firmado de Claude Code..."
+    if ! claude_checksum="$(fetch_claude_code_checksum "$CLAUDE_VERSION_TO_PUBLISH")"; then
+        log_error "No se pudo verificar el SHA-256 oficial de Claude Code."
+        exit 1
+    fi
 fi
 
 # ------------------------------------------------------------------------------
@@ -224,19 +330,27 @@ NEW_PKG_ARCHIVES=()
 for pkg in "${PACKAGES_TO_UPDATE[@]}"; do
     pkg_dir="$SCRIPT_DIR/$pkg"
     pkgver="${NEW_VERSIONS["$pkg"]}"
+    pkgrel=1
+    if [[ "$pkg" == "claude-code" && "$pkgver" == "${CURRENT_VERSIONS["$pkg"]}" ]]; then
+        pkgrel="$(get_current_pkgrel "$pkg")"
+    fi
     
     log_info "Actualizando receta PKGBUILD para $pkg ($pkgver)..."
     
     # 1. Modificar PKGBUILD
     sed -i "s/^pkgver=.*/pkgver=$pkgver/" "$pkg_dir/PKGBUILD"
-    sed -i "s/^pkgrel=.*/pkgrel=1/" "$pkg_dir/PKGBUILD"
+    sed -i "s/^pkgrel=.*/pkgrel=$pkgrel/" "$pkg_dir/PKGBUILD"
     if [[ "$pkg" == "antigravity" && -n "${NEW_BUILDIDS["$pkg"]:-}" ]]; then
         sed -i "s/^_buildid=.*/_buildid=${NEW_BUILDIDS["$pkg"]}/" "$pkg_dir/PKGBUILD"
     fi
 
     # 2. Refrescar sumas de verificación
-    log_info "Descargando fuentes y refrescando checksums (updpkgsums)..."
-    (cd "$pkg_dir" && updpkgsums)
+    if [[ "$pkg" == "claude-code" ]]; then
+        sed -i "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$claude_checksum')/" "$pkg_dir/PKGBUILD"
+    else
+        log_info "Descargando fuentes y refrescando checksums (updpkgsums)..."
+        (cd "$pkg_dir" && updpkgsums)
+    fi
 
     # 3. Regenerar .SRCINFO
     log_info "Regenerando .SRCINFO..."
@@ -247,7 +361,7 @@ for pkg in "${PACKAGES_TO_UPDATE[@]}"; do
     (cd "$pkg_dir" && makepkg -f)
 
     # Buscar el paquete generado
-    pkg_file="$(find "$pkg_dir" -maxdepth 1 -name "${pkg}-${pkgver}-1-x86_64.pkg.tar.zst" -print -quit)"
+    pkg_file="$(find "$pkg_dir" -maxdepth 1 -name "${pkg}-${pkgver}-${pkgrel}-x86_64.pkg.tar.zst" -print -quit)"
     if [[ -z "$pkg_file" || ! -f "$pkg_file" ]]; then
         log_error "No se encontró el archivo compilado para $pkg en $pkg_dir"
         exit 1
@@ -331,7 +445,9 @@ cd "$SCRIPT_DIR"
 
 commit_msg="update $(IFS=', '; echo "${PACKAGES_TO_UPDATE[*]}")"
 git add .
-git commit -m "$commit_msg"
+if ! git diff --cached --quiet; then
+    git commit -m "$commit_msg"
+fi
 git push origin main
 log_success "Cambios enviados a GitHub en harvy-arch-packages."
 

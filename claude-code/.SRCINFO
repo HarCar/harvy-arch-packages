@@ -1,0 +1,23 @@
+pkgbase = claude-code
+	pkgdesc = Anthropic's Claude Code command-line coding assistant
+	pkgver = 2.1.332
+	pkgrel = 1
+	url = https://code.claude.com/
+	arch = x86_64
+	license = custom:Anthropic
+	depends = bash
+	depends = glibc
+	optdepends = git: support for Git workflows
+	optdepends = bubblewrap: sandbox for shell commands on Linux
+	optdepends = socat: network relay for the Linux sandbox
+	noextract = claude-code-2.1.332-linux-x64.bin
+	options = !strip
+	options = !debug
+	source = claude
+	source = LICENSE.md
+	sha256sums = 8d2d0904860a08a575330a46feebce4094feccd2491bdb225cbcbc8d31c34033
+	sha256sums = 728158fd1037143fad6907e8fa34804177e598b7326519503fe83cafdef849e6
+	source_x86_64 = claude-code-2.1.332-linux-x64.bin::https://downloads.claude.ai/claude-code-releases/2.1.332/linux-x64/claude
+	sha256sums_x86_64 = a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026
+
+pkgname = claude-code
