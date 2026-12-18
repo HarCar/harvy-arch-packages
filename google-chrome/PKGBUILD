@@ -1,5 +1,5 @@
 pkgname=google-chrome
-pkgver=159.0.8154.107
+pkgver=159.0.8154.112
 pkgrel=1
 pkgdesc="The popular web browser by Google (Stable Channel)"
 arch=('x86_64')
@@ -16,7 +16,7 @@ _channel=stable
 source=('eula_text.html' "google-chrome-$_channel.sh")
 sha512sums=('a225555c06b7c32f9f2657004558e3f996c981481dbb0d3cd79b1d59fa3f05d591af88399422d3ab29d9446c103e98d567aeafe061d9550817ab6e7eb0498396'
             '1eff15f26c3fff6e00c9c73b342532b23d5f2840f3d3a199530442621b4c8a3702c63b8a731026d08d7083ad8b95713544c337bddc089f6ec8cd0e218960dd86')
-sha512sums_x86_64=('86a378a3d223545e1a15e784407aae93f36ac35be1513604328aa9a23d781c12c3143494a688aed78246cd0ccfc0f94d31f6ad0e4f60028f66d61eda2a2f0f66')
+sha512sums_x86_64=('e20b150142a7781dde57e6c984b42ff45c2b0bd99f89e825e6da68365b6ae87a93519705618df5a3b6eb702fa1543c4770d00893295e1e1fd3c3cbe4436904d3')
 source_x86_64=("https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-${_channel}/google-chrome-${_channel}_${pkgver}-1_amd64.deb")
 
 package() {
