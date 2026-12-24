@@ -5,6 +5,7 @@ Personal Arch Linux `PKGBUILD` recipes for `x86_64`:
 - `antigravity`
 - `claude-code`
 - `google-chrome`
+- `session-manager-plugin`
 - `visual-studio-code-bin`
 
 The binary packages are published in
@@ -71,3 +72,29 @@ con la versión estable.
 
 Una vez publicado en el repositorio `[harvy]`, instala el paquete con
 `sudo pacman -Syu harvy/claude-code`.
+
+### AWS Session Manager
+
+`session-manager-plugin` usa el paquete Debian oficial de AWS para x86_64.
+El actualizador consulta `plugin/latest/VERSION` y descarga la versión exacta.
+Verifica la firma con la [clave pública de AWS](https://docs.aws.amazon.com/systems-manager/latest/userguide/install-plugin-linux-verify-signature.html)
+en un llavero temporal y comprueba la versión del ejecutable antes de firmar
+el paquete Arch con la clave de Harvy.
+
+```bash
+./update-packages.sh --check session-manager-plugin
+./update-packages.sh session-manager-plugin
+```
+
+Para compilar manualmente desde la carpeta de la receta, usa un llavero temporal.
+
+```bash
+(
+    set -e
+    export GNUPGHOME="$(mktemp -d)"
+    trap 'rm -rf -- "$GNUPGHOME"' EXIT
+    gpg --batch --no-autostart --import keys/pgp/7959637124CE093AD501D47A2C4D4AFF6F6757EE.asc
+    makepkg --verifysource
+    makepkg --check
+)
+```

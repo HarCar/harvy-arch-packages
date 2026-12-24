@@ -1,0 +1,30 @@
+pkgname=session-manager-plugin
+pkgver=1.2.936.0
+pkgrel=1
+pkgdesc='AWS Systems Manager Session Manager plugin for the AWS CLI'
+arch=('x86_64')
+url='https://github.com/aws/session-manager-plugin'
+license=('Apache-2.0')
+depends=('glibc')
+optdepends=('aws-cli: start sessions with aws ssm start-session')
+options=('!strip' '!debug')
+_base="https://s3.amazonaws.com/session-manager-downloads/plugin/$pkgver/ubuntu_64bit"
+source=("$pkgname-$pkgver.deb::$_base/$pkgname.deb"
+        "$pkgname-$pkgver.deb.sig::$_base/$pkgname.deb.sig")
+validpgpkeys=('7959637124CE093AD501D47A2C4D4AFF6F6757EE')
+sha256sums=('f042771a760edf8397c05bcd163179b60016ef2c374cab8df3d9da91e5da6200'
+            'SKIP')
+
+prepare() {
+    bsdtar -xf data.tar.gz usr/local/sessionmanagerplugin
+}
+
+check() {
+    [[ "$(usr/local/sessionmanagerplugin/bin/session-manager-plugin --version)" == "$pkgver" ]]
+}
+
+package() {
+    cd usr/local/sessionmanagerplugin
+    install -Dm755 "bin/$pkgname" "$pkgdir/usr/bin/$pkgname"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE NOTICE THIRD-PARTY
+}

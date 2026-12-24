@@ -1,0 +1,18 @@
+pkgbase = session-manager-plugin
+	pkgdesc = AWS Systems Manager Session Manager plugin for the AWS CLI
+	pkgver = 1.2.936.0
+	pkgrel = 1
+	url = https://github.com/aws/session-manager-plugin
+	arch = x86_64
+	license = Apache-2.0
+	depends = glibc
+	optdepends = aws-cli: start sessions with aws ssm start-session
+	options = !strip
+	options = !debug
+	source = session-manager-plugin-1.2.936.0.deb::https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.936.0/ubuntu_64bit/session-manager-plugin.deb
+	source = session-manager-plugin-1.2.936.0.deb.sig::https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.936.0/ubuntu_64bit/session-manager-plugin.deb.sig
+	validpgpkeys = 7959637124CE093AD501D47A2C4D4AFF6F6757EE
+	sha256sums = f042771a760edf8397c05bcd163179b60016ef2c374cab8df3d9da91e5da6200
+	sha256sums = SKIP
+
+pkgname = session-manager-plugin

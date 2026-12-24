@@ -75,15 +75,43 @@ fetch_latest_vscode() {
         jq -r '.name' 2>/dev/null || true
 }
 
+fetch_session_manager_version() {
+    curl -fsS --connect-timeout 8 --max-time 30 \
+        https://s3.amazonaws.com/session-manager-downloads/plugin/latest/VERSION
+}
+
+# Trabajar en un directorio aislado para conservar la receta si falla la firma.
+build_session_manager() (
+    local dest="$1" version="$2" release="$3" tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf -- "$tmp"' EXIT
+    export GNUPGHOME="$tmp/gnupg"
+    mkdir -m700 "$GNUPGHOME"
+    gpg --batch --no-autostart --import "$dest/keys/pgp/7959637124CE093AD501D47A2C4D4AFF6F6757EE.asc"
+    cd "$tmp"
+    sed -e "s/^pkgver=.*/pkgver=$version/" -e "s/^pkgrel=.*/pkgrel=$release/" "$dest/PKGBUILD" > PKGBUILD
+    if [[ "$version" != "$(get_current_pkgver session-manager-plugin)" ]]; then
+        updpkgsums
+    fi
+    makepkg --verifysource
+    makepkg --printsrcinfo > .SRCINFO
+    PKGDEST="$tmp" makepkg --check
+    cp "session-manager-plugin-$version-$release-x86_64.pkg.tar.zst" PKGBUILD .SRCINFO "$dest/"
+)
+
 fetch_stable_claude_code() {
     curl -fsSL --connect-timeout 8 --max-time 30 "$CLAUDE_RELEASES/stable"
 }
 
-fetch_published_package_entries() {
-    curl -fsSL --connect-timeout 8 --max-time 30 \
-        "https://github.com/$GH_REPO/releases/download/current/harvy.db" |
-        bsdtar -tf -
-}
+fetch_published_package_entries() (
+    local tmp
+    tmp="$(mktemp -d)" || exit 1
+    trap 'rm -rf -- "$tmp"' EXIT
+    # La URL pública puede devolver una base anterior justo después de publicar.
+    gh release download current -R "$GH_REPO" -D "$tmp" -p harvy.db -p harvy.db.sig &&
+    gpg --batch --quiet --assert-signer "$GPG_KEY" --verify "$tmp/harvy.db.sig" "$tmp/harvy.db" &&
+    bsdtar -tf "$tmp/harvy.db"
+)
 
 fetch_claude_code_checksum() (
     local version="$1" workdir
@@ -163,7 +191,7 @@ Opciones:
   -h, --help             Mostrar esta ayuda.
 
 Paquetes soportados:
-  antigravity, claude-code, google-chrome, visual-studio-code-bin
+  antigravity, claude-code, google-chrome, session-manager-plugin, visual-studio-code-bin
 EOF
     exit 0
 }
@@ -183,7 +211,7 @@ while [[ $# -gt 0 ]]; do
             fi
             MANUAL_CLAUDE_CODE="$2"; shift 2 ;;
         -h|--help) usage ;;
-        antigravity|claude-code|google-chrome|visual-studio-code-bin)
+        antigravity|claude-code|google-chrome|session-manager-plugin|visual-studio-code-bin)
             TARGET_PACKAGES+=("$1"); shift ;;
         *)
             log_error "Argumento desconocido: $1"
@@ -193,7 +221,7 @@ done
 
 # Si no se indicaron paquetes específicos, comprobar todos
 if [[ ${#TARGET_PACKAGES[@]} -eq 0 ]]; then
-    TARGET_PACKAGES=("antigravity" "claude-code" "google-chrome" "visual-studio-code-bin")
+    TARGET_PACKAGES=("antigravity" "claude-code" "google-chrome" "session-manager-plugin" "visual-studio-code-bin")
 fi
 
 # ------------------------------------------------------------------------------
@@ -207,7 +235,7 @@ declare -A CURRENT_BUILDIDS
 declare -A NEW_VERSIONS
 declare -A NEW_BUILDIDS
 PACKAGES_TO_UPDATE=()
-CLAUDE_CHECK_FAILED=false
+CHECK_FAILED=false
 CLAUDE_VERSION_TO_PUBLISH=""
 
 for pkg in "${TARGET_PACKAGES[@]}"; do
@@ -243,8 +271,19 @@ for pkg in "${TARGET_PACKAGES[@]}"; do
                 fi
             else
                 log_warn "No se pudo consultar el canal estable de Claude Code."
-                CLAUDE_CHECK_FAILED=true
+                CHECK_FAILED=true
                 continue
+            fi
+            ;;
+        session-manager-plugin)
+            if ! ver="$(fetch_session_manager_version)" || [[ ! "$ver" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+                log_warn "No se pudo validar la versión de AWS Session Manager."
+                CHECK_FAILED=true
+                continue
+            fi
+            NEW_VERSIONS["$pkg"]="${CURRENT_VERSIONS[$pkg]}"
+            if [[ "$(vercmp "$ver" "${CURRENT_VERSIONS[$pkg]}")" == 1 ]]; then
+                NEW_VERSIONS["$pkg"]="$ver"
             fi
             ;;
         google-chrome)
@@ -273,17 +312,17 @@ for pkg in "${TARGET_PACKAGES[@]}"; do
         has_update=true
     fi
 
-    if [[ "$pkg" == "claude-code" ]] && ! $has_update; then
-        if [[ -n "$MANUAL_CLAUDE_CODE" ]]; then
+    if [[ "$pkg" == claude-code || "$pkg" == session-manager-plugin ]] && ! $has_update; then
+        if [[ "$pkg" == claude-code && -n "$MANUAL_CLAUDE_CODE" ]]; then
             publication_reason="publicación solicitada"
         else
             recipe_version="${CURRENT_VERSIONS["$pkg"]}-$(get_current_pkgrel "$pkg")"
             if ! published_entries="$(fetch_published_package_entries)"; then
-                log_warn "No se pudo comprobar si Claude Code figura en la base publicada de [harvy]."
-                CLAUDE_CHECK_FAILED=true
+                log_warn "No se pudo comprobar si $pkg figura en la base publicada de [harvy]."
+                CHECK_FAILED=true
                 continue
             fi
-            published_version="$(sed -nE 's@^(\./)?claude-code-([^/]+)/desc$@\2@p' <<< "$published_entries")"
+            published_version="$(sed -nE "s@^(\./)?${pkg}-([^/]+)/desc\$@\2@p" <<< "$published_entries")"
             if [[ -z "$published_version" || "$(vercmp "$published_version" "$recipe_version")" == -1 ]]; then
                 publication_reason="pendiente de publicar en [harvy]"
             elif [[ "$published_version" != "$recipe_version" ]]; then
@@ -310,7 +349,7 @@ for pkg in "${TARGET_PACKAGES[@]}"; do
 done
 
 if [[ ${#PACKAGES_TO_UPDATE[@]} -eq 0 ]]; then
-    if $CLAUDE_CHECK_FAILED; then
+    if $CHECK_FAILED; then
         exit 1
     fi
     log_success "Todos los paquetes seleccionados ya están en su última versión."
@@ -318,7 +357,7 @@ if [[ ${#PACKAGES_TO_UPDATE[@]} -eq 0 ]]; then
 fi
 
 if $CHECK_ONLY; then
-    if $CLAUDE_CHECK_FAILED; then
+    if $CHECK_FAILED; then
         exit 1
     fi
     exit 0
@@ -358,34 +397,38 @@ for pkg in "${PACKAGES_TO_UPDATE[@]}"; do
     pkg_dir="$SCRIPT_DIR/$pkg"
     pkgver="${NEW_VERSIONS["$pkg"]}"
     pkgrel=1
-    if [[ "$pkg" == "claude-code" && "$pkgver" == "${CURRENT_VERSIONS["$pkg"]}" ]]; then
+    if [[ ( "$pkg" == claude-code || "$pkg" == session-manager-plugin ) && "$pkgver" == "${CURRENT_VERSIONS["$pkg"]}" ]]; then
         pkgrel="$(get_current_pkgrel "$pkg")"
     fi
     
     log_info "Actualizando receta PKGBUILD para $pkg ($pkgver)..."
     
-    # 1. Modificar PKGBUILD
-    sed -i "s/^pkgver=.*/pkgver=$pkgver/" "$pkg_dir/PKGBUILD"
-    sed -i "s/^pkgrel=.*/pkgrel=$pkgrel/" "$pkg_dir/PKGBUILD"
-    if [[ "$pkg" == "antigravity" && -n "${NEW_BUILDIDS["$pkg"]:-}" ]]; then
-        sed -i "s/^_buildid=.*/_buildid=${NEW_BUILDIDS["$pkg"]}/" "$pkg_dir/PKGBUILD"
-    fi
-
-    # 2. Refrescar sumas de verificación
-    if [[ "$pkg" == "claude-code" ]]; then
-        sed -i "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$claude_checksum')/" "$pkg_dir/PKGBUILD"
+    if [[ "$pkg" == session-manager-plugin ]]; then
+        build_session_manager "$pkg_dir" "$pkgver" "$pkgrel"
     else
-        log_info "Descargando fuentes y refrescando checksums (updpkgsums)..."
-        (cd "$pkg_dir" && updpkgsums)
+        # 1. Modificar PKGBUILD
+        sed -i "s/^pkgver=.*/pkgver=$pkgver/" "$pkg_dir/PKGBUILD"
+        sed -i "s/^pkgrel=.*/pkgrel=$pkgrel/" "$pkg_dir/PKGBUILD"
+        if [[ "$pkg" == "antigravity" && -n "${NEW_BUILDIDS["$pkg"]:-}" ]]; then
+            sed -i "s/^_buildid=.*/_buildid=${NEW_BUILDIDS["$pkg"]}/" "$pkg_dir/PKGBUILD"
+        fi
+
+        # 2. Refrescar sumas de verificación
+        if [[ "$pkg" == "claude-code" ]]; then
+            sed -i "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$claude_checksum')/" "$pkg_dir/PKGBUILD"
+        else
+            log_info "Descargando fuentes y refrescando checksums (updpkgsums)..."
+            (cd "$pkg_dir" && updpkgsums)
+        fi
+
+        # 3. Regenerar .SRCINFO
+        log_info "Regenerando .SRCINFO..."
+        (cd "$pkg_dir" && makepkg --printsrcinfo > .SRCINFO)
+
+        # 4. Compilar paquete
+        log_info "Compilando paquete con makepkg..."
+        (cd "$pkg_dir" && makepkg -f)
     fi
-
-    # 3. Regenerar .SRCINFO
-    log_info "Regenerando .SRCINFO..."
-    (cd "$pkg_dir" && makepkg --printsrcinfo > .SRCINFO)
-
-    # 4. Compilar paquete
-    log_info "Compilando paquete con makepkg..."
-    (cd "$pkg_dir" && makepkg -f)
 
     # Buscar el paquete generado
     pkg_file="$(find "$pkg_dir" -maxdepth 1 -name "${pkg}-${pkgver}-${pkgrel}-x86_64.pkg.tar.zst" -print -quit)"
@@ -404,6 +447,8 @@ for pkg in "${PACKAGES_TO_UPDATE[@]}"; do
         exit 1
     fi
 
+    gpg --assert-signer "$GPG_KEY" --verify "$sig_file" "$pkg_file"
+
     # 6. Copiar a harvy-pacman-repo
     log_info "Copiando $pkg compilado a harvy-pacman-repo..."
     cp -f "$pkg_file" "$sig_file" "$PACMAN_REPO_DIR/"
@@ -419,6 +464,9 @@ done
 log_info "Actualizando base de datos pacman en harvy-pacman-repo..."
 cd "$PACMAN_REPO_DIR"
 
+for db in harvy.db harvy.files; do
+    gpg --assert-signer "$GPG_KEY" --verify "$db.sig" "$db"
+done
 # repo-add actualiza y firma tanto harvy.db como harvy.files en un solo paso
 repo-add --sign --key "$GPG_KEY" harvy.db.tar.gz "${NEW_PKG_ARCHIVES[@]}"
 
@@ -432,7 +480,9 @@ UPLOAD_FILES=()
 for archive in "${NEW_PKG_ARCHIVES[@]}"; do
     UPLOAD_FILES+=("$archive" "${archive}.sig")
 done
-UPLOAD_FILES+=("harvy.db" "harvy.db.sig" "harvy.files" "harvy.files.sig")
+for db in harvy.db harvy.files; do
+    gpg --assert-signer "$GPG_KEY" --verify "$db.sig" "$db"
+done
 
 # Asegurar que no haya entradas huérfanas en estado 'starter' previas
 for archive in "${NEW_PKG_ARCHIVES[@]}"; do
@@ -445,6 +495,8 @@ for archive in "${NEW_PKG_ARCHIVES[@]}"; do
 done
 
 gh release upload current "${UPLOAD_FILES[@]}" --clobber -R "$GH_REPO"
+
+gh release upload current harvy.db harvy.db.sig harvy.files harvy.files.sig --clobber -R "$GH_REPO"
 
 log_info "Verificando disponibilidad de assets en GitHub..."
 sleep 2
@@ -471,9 +523,13 @@ log_info "Haciendo commit y push en harvy-arch-packages..."
 cd "$SCRIPT_DIR"
 
 commit_msg="update $(IFS=', '; echo "${PACKAGES_TO_UPDATE[*]}")"
-git add .
-if ! git diff --cached --quiet; then
-    git commit -m "$commit_msg"
+recipe_files=()
+for pkg in "${PACKAGES_TO_UPDATE[@]}"; do
+    recipe_files+=("$pkg/PKGBUILD" "$pkg/.SRCINFO")
+done
+git add -- "${recipe_files[@]}"
+if ! git diff --cached --quiet -- "${recipe_files[@]}"; then
+    git commit -m "$commit_msg" -- "${recipe_files[@]}"
 fi
 git push origin main
 log_success "Cambios enviados a GitHub en harvy-arch-packages."
@@ -483,7 +539,9 @@ log_success "Cambios enviados a GitHub en harvy-arch-packages."
 # ------------------------------------------------------------------------------
 
 log_info "Limpiando archivos temporales de compilación..."
-git clean -dfx
+for pkg in "${PACKAGES_TO_UPDATE[@]}"; do
+    git clean -dfX -- "$pkg/"
+done
 log_success "Repositorio limpio y libre de archivos temporales."
 
 log_info "Borrando versiones antiguas de harvy-pacman-repo..."
