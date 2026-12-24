@@ -1,7 +1,7 @@
 # Maintainer: Harvy
 pkgname=antigravity
-pkgver=2.42.0
-_buildid=6194469217894400
+pkgver=2.43.1
+_buildid=4643048328658944
 pkgrel=1
 pkgdesc="Google Antigravity 2.0 — plataforma agéntica de desarrollo (Hub)"
 arch=('x86_64')
@@ -15,7 +15,7 @@ depends=(
 options=('!strip')
 source=("${pkgname}-${pkgver}.tar.gz::https://storage.googleapis.com/antigravity-public/antigravity-hub/${pkgver}-${_buildid}/linux-x64/Antigravity.tar.gz"
         "${pkgname}.desktop")
-sha256sums=('3d676365baf5620584ddd81e14f25b62d6886f8dd75305ec06d2827cbf8987b2'
+sha256sums=('2aed59bc5be8c50df6b3b7500ba79b873dccd77d808606e87ce54f1971cce44a'
             '70447c4b0ae114ac6bc2302d8669022437a6e77e8f25ea96be0ca01e573689c1')
 
 package() {
