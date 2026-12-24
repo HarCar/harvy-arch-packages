@@ -17,7 +17,7 @@ repository: [`harvy-arch-workstation`](https://github.com/HarCar/harvy-arch-work
 
 ## Actualización automática (`update-packages.sh`)
 
-El repositorio incluye un script para automatizar todo el proceso de verificación, actualización de `PKGBUILD`, cálculo de sumas de verificación, compilación con `makepkg`, firma GPG, regeneración de base de datos de Pacman (`repo-add`), subida a GitHub Releases y limpieza de archivos temporales.
+El repositorio incluye un script para automatizar todo el proceso de verificación, actualización de `PKGBUILD`, cálculo de sumas de verificación, compilación con `makepkg`, firma GPG, regeneración de base de datos de Pacman (`repo-add`), subida a GitHub Releases y limpieza de archivos temporales y de las versiones antiguas locales que ya tienen copia en GitHub.
 
 ### Uso común
 

@@ -107,6 +107,33 @@ fetch_claude_code_checksum() (
     ' "$workdir/manifest.json"
 )
 
+# Borra de harvy-pacman-repo las versiones que ya no figuran en harvy.db, solo si
+# el paquete y su firma están en GitHub Releases con el mismo tamaño.
+prune_old_local_packages() {
+    local entries assets_url assets archive file name
+    entries="$(bsdtar -tf "$PACMAN_REPO_DIR/harvy.db.tar.gz" | sed -nE 's@^(\./)?([^/]+)/desc$@\2@p')" || return 1
+    [[ -n "$entries" ]] || return 1
+    assets_url="$(gh api "repos/$GH_REPO/releases/tags/current" --jq .assets_url)" || return 1
+    assets="$(gh api --paginate "$assets_url?per_page=100" \
+        --jq '.[] | select(.state == "uploaded") | "\(.size) \(.name)"')" || return 1
+
+    for archive in "$PACMAN_REPO_DIR"/*.pkg.tar.zst; do
+        [[ -f "$archive" ]] || continue
+        name="$(basename "$archive")"
+        if grep -qxF -- "${name%-*.pkg.tar.zst}" <<< "$entries"; then
+            continue
+        fi
+        for file in "$archive" "$archive.sig"; do
+            if [[ ! -f "$file" ]] || ! grep -qxF -- "$(stat -c %s "$file") $(basename "$file")" <<< "$assets"; then
+                log_warn "Se conserva $name: no hay una copia idéntica en tamaño en GitHub."
+                continue 2
+            fi
+        done
+        rm -f -- "$archive" "$archive.sig" || return 1
+        echo "  - $name"
+    done
+}
+
 # ------------------------------------------------------------------------------
 # Parámetros y banderas
 # ------------------------------------------------------------------------------
@@ -458,6 +485,11 @@ log_success "Cambios enviados a GitHub en harvy-arch-packages."
 log_info "Limpiando archivos temporales de compilación..."
 git clean -dfx
 log_success "Repositorio limpio y libre de archivos temporales."
+
+log_info "Borrando versiones antiguas de harvy-pacman-repo..."
+if ! prune_old_local_packages; then
+    log_warn "No se pudo completar la limpieza de versiones antiguas."
+fi
 
 echo
 log_success "¡Actualización completada exitosamente!"
